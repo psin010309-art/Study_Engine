@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="CraftEngine/CraftEngine.vcxproj" Id="a2efe4b3-e721-4d93-8f4c-8cfa80eeed13" />
+  <Project Path="SokobanGame/SokobanGame.vcxproj" Id="a669579e-7c94-40fc-a972-87a83c47726b" />
+</Solution>
