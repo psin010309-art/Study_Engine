@@ -19,6 +19,12 @@ namespace Craft
 			//타겟 프레임 속도.
 			//1초에 120프레임을 목표로한다.
 			float framerate = 120.0f;
+
+			//화면의 가로 크기.
+			int width = 60;
+
+			//화면 세로 크기
+			int height = 25;
 		};
 
 	public:

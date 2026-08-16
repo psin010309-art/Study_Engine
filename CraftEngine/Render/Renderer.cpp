@@ -1,37 +1,84 @@
 ﻿#include "Renderer.h"
+#include <Render/ScreenBuffer.h>
 #include <cassert>
 #include <Windows.h>
 #include <iostream>
 
 namespace Craft
 {
+	Renderer::Frame::Frame(int bufferCount)
+	{
+		//2차원 글자 배열 및 그리기 순서 배열 객체 생성.
+		charInfoArray = std::make_unique<CHAR_INFO[]>(bufferCount);
+		sortingOrderArray = std::make_unique<int[]>(bufferCount);
+
+	}
+	Renderer::Frame::~Frame()
+	{
+
+	}
+	void Renderer::Frame::Clear(const Vector2& screenSize)
+	{
+		//이중 루프를 순회하면서 값 정리.
+		const int width = screenSize.x;
+		const int height = screenSize.y;
+
+		for (int y = 0; y < height; ++y)
+		{
+			for (int x = 0; x < width; ++x)
+			{
+				//1차원 배열을 2차원 배열처럼 쓰기
+				//2차원 배열 인덱스(x,y)를 1차원 인덱스로 변환.
+				const int index = (y * width) + x;
+
+				//글자 값 초기화.
+				CHAR_INFO& info = charInfoArray[index];
+				info.Char.AsciiChar = ' ';
+				info.Attributes = 0;
+
+				//그리기 순서 값 초기화
+				sortingOrderArray[index] = -1;
+			}
+		}
+	}
+
+	//------------------------Frame-----------------------------
+
 	//전역 변수 초기화
 	Renderer* Renderer::instance = nullptr;
 
-	Craft::Renderer::Renderer()
+	Renderer::Renderer(const Vector2& screenSize)
+		:screenSize(screenSize)
 	{
 		assert(!instance);
 		instance = this;
 
-		//콘솔 커서 안보이게 설정.
-		CONSOLE_CURSOR_INFO info;
-		//커서의 크기.
-		//0으로 하면 제대로 동작을 안함.
-		info.dwSize = 1;
-		//커서를 보일지 말지 결정.
-		info.bVisible = FALSE;
-		SetConsoleCursorInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info);
+		//이중 버퍼에 사용할 버퍼 생성.
+		//0번 인덱스
+		screenBufferArray[0] = std::make_unique<ScreenBuffer>(screenSize);
+		screenBufferArray[0]->Clear();
+
+		//1번 인덱스
+		screenBufferArray[1] = std::make_unique<ScreenBuffer>(screenSize);
+		screenBufferArray[1]->Clear();
+
+		//0번 콘솔 버퍼를 창에 설정.
+		//핸들을 반환하여 0, 1, 0, 1 반복
+		SetConsoleActiveScreenBuffer(screenBufferArray[0]->GetScreenBuffer());
+
+		//프레임 생성. ->초기화
+		const int bufferCount = screenSize.x * screenSize.y;
+		frame = std::make_unique<Frame>(bufferCount);
+		//처음에는 지운 상태로 시작.
+		frame->Clear(screenSize);
 	}
 	Renderer::~Renderer()
 	{
 		instance = nullptr;
-		//콘솔 커서 다시 보이게 설정.
-		CONSOLE_CURSOR_INFO info;
-		//0으로 하면 제대로 동작을 안함.
-		info.dwSize = 1;
-		//커서를 보일지 말지 결정.
-		info.bVisible = TRUE;
-		SetConsoleCursorInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info);
+
+		//콘솔창 원래대로 복구.
+		//표준 콘솔 출력을 콘솔 창에 설정해주고 끝내면 됨.
+		SetConsoleActiveScreenBuffer(GetStdHandle(STD_OUTPUT_HANDLE));
 
 	}
 	void Renderer::Submit(const std::string & image, const Vector2 & position, Color color, int sortingOrder)
@@ -68,44 +115,109 @@ namespace Craft
 	void Renderer::Clear()
 	{
 		//화면 지우는 콘솔 명령어 실행.
-		system("cls");
+		//system("cls");
+
+		//프레임 초기화.
+		frame->Clear(screenSize);
+
+		//콘솔 버퍼초기화
+		GetCurrentBuffer()->Clear();
+
 	}
 	void Renderer::DrawRenderQueue()
 	{
 		//랜더 큐 순회
 		for (const RenderCommand& command : renderQueue)
 		{
-			//Todo: 이중 버퍼 구현 시 그리기 순서를 비교해 그릴 지 여부 판단.
+			//그릴 문자열이 없으면 건너뛰기.
+			if (command.image.empty())
+			{
+				continue;
+			}
 
-			//콘솔 좌표 이동.
-			COORD coord;
-			coord.X = static_cast<short>(command.position.x);
-			coord.Y = static_cast<short>(command.position.y);
-			SetConsoleCursorPosition(
-				GetStdHandle(STD_OUTPUT_HANDLE),
-				coord
-			);
+			//y위치가 화면을 벗어나면 건너뛰기.
+			if (command.position.y<0 || command.position.y>screenSize.y)
+			{
+				continue;
+			}
 
-			//색상 지정.
-			SetConsoleTextAttribute(
-				GetStdHandle(STD_OUTPUT_HANDLE),
-				static_cast<WORD>(command.color)
-			);
+			//그릴 문자열의 길이 확인.
+			const int length = static_cast<int>(command.image.length());
 
-			//그리기(글자 값)
-			std::cout << command.image;
+			//글자의 시작 위치.
+			const int startX = command.position.x;
 
-			//콘솔 색상 되돌리기.
-			SetConsoleTextAttribute(
-				GetStdHandle(STD_OUTPUT_HANDLE),
-				static_cast<WORD>(Color::White)
-			);
+			//글자의 마지막 위치
+			//마지막 위치는 화면 끝 위치이기 때문에 그 전 위치로 판단을 해야함.
+			//안 빼면 다음 문자열을 가리키게 됨.
+			const int endX = startX + length - 1;
+
+			//x 위치가 화면을 벗어나면 건너뛰기.
+			if (endX < 0 || startX >= screenSize.x)
+			{
+				continue;
+			}
+
+			//실제로 보여줄 글자의 시작 위치 및 마지막 위치 구하기.
+			//시작 위치가 0보다 작으면 0 반환, 아니면 시작위치 반환
+			const int visibleStart = startX < 0 ? 0 : startX;
+			//마지막 위치가 화면보다 크면 화면-1, 아니면 마지막 위치 반환.
+			const int visibleEnd = endX >= screenSize.x ? screenSize.x - 1 : endX;
+
+			//이미지를 배열 순회하면서 프레임에 기록.
+			for (int x = visibleStart; x <= visibleEnd; ++x)
+			{
+				//문자 인덱스
+				const int sourceIndex = x - startX;
+
+				//문자를 기록할 2차원 배열의 인덱스
+				const int index = (command.position.y * screenSize.x) + x;
+
+				//그리기 정렬 순서 비교.
+				//문자가 겹쳐질 때의 우선순위 비교
+				if (frame->sortingOrderArray[index] > command.sortingOrder)
+				{
+					continue;
+				}
+
+				//2차원 배열에 글자 값 기록.
+				frame->charInfoArray[index].Char.AsciiChar = command.image[sourceIndex];
+				//속성 설정.
+				frame->charInfoArray[index].Attributes = static_cast<WORD>(command.color);
+
+				//그리기 정렬 순서 기록
+				frame->sortingOrderArray[index] = command.sortingOrder;
+			}
+
 		}
+		//현재 백버퍼(현재 콘솔에서 사용하지 않는 버퍼)에 2차원 배열 기록
+		GetCurrentBuffer()->Draw(frame->charInfoArray.get());
+
 		//랜더 큐 비우기
 		renderQueue.clear();
+
+		//콘솔 초기화
+		SetConsoleTextAttribute(
+			GetCurrentBuffer()->GetScreenBuffer(),
+			static_cast<WORD>(Color::White)
+		);
 	}
 	void Renderer::Present()
 	{
-		//Todo: 이중 버퍼 구현 시 사용.
+		//현재 백버퍼를 화면에 활성화.
+		SetConsoleActiveScreenBuffer(GetCurrentBuffer()->GetScreenBuffer());
+
+		//버퍼 순서 교환. 1->0->1->0
+		//One Minues X (1-x) 공식
+		currentBufferIndex = 1 - currentBufferIndex;
+	}
+
+	const ScreenBuffer* const Renderer::GetCurrentBuffer() const
+	{
+		//스마트 포인터이기 때문에 로우 포인터로 반환 시 .get()을 사용하여 반환.
+		//인덱스 기반으로 반환만 해주면 됨.
+		//현재 백버퍼로 쓰고있는 화면의 객체를 반환.
+		//다음에 clear를 호출하여 명확히 지움.
+		return screenBufferArray[currentBufferIndex].get();
 	}
 }
